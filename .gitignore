@@ -1,0 +1,34 @@
+# Simulation outputs
+*.vcd
+*.fst
+*.lxt
+*.vvp
+*.log
+
+# Synthesis outputs
+*.net
+*.blif
+*.json
+*.ys
+
+# Physical design outputs
+*.odb
+*.def
+*.spef
+*.sdf
+*.gds
+*.lef
+*.lib
+
+# Temporary files
+*.tmp
+*.bak
+*~
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor
+.vscode/
+.idea/
