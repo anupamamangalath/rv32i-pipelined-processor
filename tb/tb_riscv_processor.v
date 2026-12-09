@@ -6,23 +6,25 @@ module tb_riscv_processor;
     reg clk;
     reg reset;
 
+    // Debug signals from the processor.
     wire [31:0] debug_pc;
     wire [31:0] debug_instruction;
     wire [31:0] debug_wb_data;
     wire [4:0]  debug_wb_rd;
     wire        debug_wb_we;
 
+    // Test counters.
     integer test_count;
     integer errors;
-    integer stall_count;
+    integer flush_count;
 
-    reg [4:0] expected_rd [0:3];
-    reg [31:0] expected_data [0:3];
+    // Expected register writes:
+    // ADDI x1, x0, 5
+    // ADDI x4, x0, 30 (branch target)
+    reg [4:0] expected_rd [0:1];
+    reg [31:0] expected_data [0:1];
 
-    reg [31:0] held_pc;
-    reg [31:0] held_instruction;
-    reg stall_was_seen;
-
+    // Instantiate the processor.
     riscv_processor DUT (
         .clk(clk),
         .reset(reset),
@@ -33,103 +35,139 @@ module tb_riscv_processor;
         .debug_wb_we(debug_wb_we)
     );
 
-    // 10 ns clock period
+    // -----------------------------------------------------
+    // Clock generation: 10 ns period
+    // -----------------------------------------------------
     initial begin
         clk = 1'b0;
         forever #5 clk = ~clk;
     end
 
-    // Main test
+    // -----------------------------------------------------
+    // Main test sequence
+    // -----------------------------------------------------
     initial begin
         test_count = 0;
         errors = 0;
-        stall_count = 0;
-        stall_was_seen = 0;
+        flush_count = 0;
 
-        // Expected writes:
-        // ADDI x1,x0,100
-        // ADDI x2,x0,7
-        // LW   x5,0(x1)
-        // ADD  x6,x5,x2
-
+        // Expected valid register writes.
         expected_rd[0] = 5'd1;
-        expected_rd[1] = 5'd2;
-        expected_rd[2] = 5'd5;
-        expected_rd[3] = 5'd6;
+        expected_rd[1] = 5'd4;
 
-        expected_data[0] = 32'd100;
-        expected_data[1] = 32'd7;
-        expected_data[2] = 32'd42;
-        expected_data[3] = 32'd49;
+        expected_data[0] = 32'd5;
+        expected_data[1] = 32'd30;
 
+        // Apply reset.
         reset = 1'b1;
-
         repeat (2) @(posedge clk);
-
-        // Initialize data memory: address 100 = word index 25
-        DUT.MEM_STAGE.DMEM.mem[25] = 32'd42;
 
         @(negedge clk);
         reset = 1'b0;
 
         $display("--------------------------------------");
-        $display("LW -> ADD LOAD-USE HAZARD TEST");
+        $display("BRANCH FLUSH INTEGRATION TEST");
         $display("--------------------------------------");
 
-        wait (test_count == 4);
-        #10;
+        // Wait until both expected writes are observed.
+        wait (test_count == 2);
 
-        if (stall_count != 1) begin
-            $display("FAIL: Expected exactly 1 stall, observed %0d",
-                     stall_count);
+        // Allow additional cycles to detect any unexpected
+        // wrong-path register writes.
+        repeat (8) @(posedge clk);
+        #1;
+
+        // Exactly one taken branch is expected.
+        if (flush_count != 1) begin
+            $display("FAIL: Expected one flush, observed %0d",
+                     flush_count);
             errors = errors + 1;
         end
         else begin
-            $display("PASS: Exactly one load-use stall detected");
+            $display("PASS: Exactly one branch flush detected");
         end
 
-        if (errors == 0) begin
-            $display("--------------------------------------");
-            $display("ALL LOAD-USE TESTS PASSED!");
-            $display("Register writes checked: %0d", test_count);
-            $display("Stall cycles: %0d", stall_count);
-            $display("--------------------------------------");
+        // Final register values.
+        if (DUT.ID_STAGE.REGFILE.regs[1] !== 32'd5) begin
+            $display("FAIL: x1 has incorrect value");
+            errors = errors + 1;
         end
         else begin
-            $display("--------------------------------------");
-            $display("TEST FAILED: %0d errors", errors);
-            $display("--------------------------------------");
+            $display("PASS: x1 = 5");
         end
 
+        // Wrong-path instructions must never write these registers.
+        if (DUT.ID_STAGE.REGFILE.regs[2] !== 32'd0) begin
+            $display("FAIL: Wrong-path instruction modified x2");
+            errors = errors + 1;
+        end
+        else begin
+            $display("PASS: x2 unchanged");
+        end
+
+        if (DUT.ID_STAGE.REGFILE.regs[3] !== 32'd0) begin
+            $display("FAIL: Wrong-path instruction modified x3");
+            errors = errors + 1;
+        end
+        else begin
+            $display("PASS: x3 unchanged");
+        end
+
+        if (DUT.ID_STAGE.REGFILE.regs[4] !== 32'd30) begin
+            $display("FAIL: x4 has incorrect value");
+            errors = errors + 1;
+        end
+        else begin
+            $display("PASS: x4 = 30");
+        end
+
+        // Final result.
+        $display("--------------------------------------");
+
+        if (errors == 0) begin
+            $display("ALL BRANCH FLUSH TESTS PASSED!");
+            $display("Register writes checked: %0d", test_count);
+            $display("Branch flushes: %0d", flush_count);
+        end
+        else begin
+            $display("TEST FAILED: %0d errors", errors);
+        end
+
+        $display("--------------------------------------");
         $finish;
     end
 
-    // Check register writes at negative clock edge
+    // -----------------------------------------------------
+    // Monitor register writes at the negative clock edge.
+    // This checks both the destination register and data.
+    // -----------------------------------------------------
     always @(negedge clk) begin
         if (!reset && debug_wb_we) begin
 
             $display("WB: rd=x%0d, data=%0d",
                      debug_wb_rd, debug_wb_data);
 
-            if (test_count < 4) begin
-                if (
-                    debug_wb_rd === expected_rd[test_count] &&
-                    debug_wb_data === expected_data[test_count]
-                ) begin
+            if (test_count < 2) begin
+
+                if (debug_wb_rd === expected_rd[test_count] &&
+                    debug_wb_data === expected_data[test_count]) begin
+
                     $display("PASS: Register write %0d",
                              test_count + 1);
                 end
                 else begin
-                    $display("FAIL: Register write %0d", test_count + 1);
+                    $display("FAIL: Unexpected register write");
                     $display("Expected x%0d = %0d",
                              expected_rd[test_count],
                              expected_data[test_count]);
                     $display("Got x%0d = %0d",
                              debug_wb_rd, debug_wb_data);
+
                     errors = errors + 1;
                 end
             end
             else begin
+                // Any additional register write is unexpected.
                 $display("FAIL: Unexpected extra register write");
                 errors = errors + 1;
             end
@@ -138,66 +176,71 @@ module tb_riscv_processor;
         end
     end
 
-    // Monitor load-use stall
+    // -----------------------------------------------------
+    // Monitor branch flush at the positive clock edge.
+    // -----------------------------------------------------
     always @(posedge clk) begin
-        if (!reset && DUT.stall) begin
 
-            stall_count = stall_count + 1;
-            stall_was_seen = 1'b1;
+        if (!reset && DUT.flush) begin
 
-            held_pc = DUT.if_id_pc;
-            held_instruction = DUT.if_id_instruction;
+            flush_count = flush_count + 1;
 
             $display("--------------------------------------");
-            $display("LOAD-USE STALL DETECTED");
-            $display("EX rd = x%0d", DUT.ex_rd);
-            $display("ID rs1 = x%0d", DUT.id_rs1);
-            $display("ID rs2 = x%0d", DUT.id_rs2);
-            $display("PC = 0x%08h", DUT.if_pc);
-            $display("IF/ID instruction = 0x%08h",
-                     DUT.if_id_instruction);
-            $display("ID/EX bubble control: bubble = %b", DUT.stall);
+            $display("BRANCH FLUSH DETECTED");
+            $display("Branch instruction PC = 0x%08h",
+                     DUT.ex_pc);
+            $display("Branch target = 0x%08h",
+                     DUT.branch_target);
+            $display("Forward A = %b", DUT.forward_a);
+            $display("Forward B = %b", DUT.forward_b);
             $display("--------------------------------------");
 
-           // Check registered bubble after the clock edge
+            // Wait for clocked registers to update.
             #1;
 
+            // PC must redirect to the branch target.
+            if (DUT.if_pc !== 32'd16) begin
+                $display("FAIL: PC did not redirect to address 16");
+                errors = errors + 1;
+            end
+            else begin
+                $display("PASS: PC redirected to target address 16");
+            end
+
+            // IF/ID must be cleared by the flush.
+            if (DUT.if_id_instruction !== 32'd0) begin
+                $display("FAIL: IF/ID was not flushed");
+                errors = errors + 1;
+            end
+            else begin
+                $display("PASS: IF/ID flushed correctly");
+            end
+
+            // ID/EX side-effect controls must be cleared.
             if (DUT.ex_reg_write !== 1'b0 ||
-                DUT.ex_mem_read !== 1'b0 ||
+                DUT.ex_mem_read  !== 1'b0 ||
                 DUT.ex_mem_write !== 1'b0 ||
-                DUT.ex_branch !== 1'b0 ||
-                DUT.ex_jump !== 1'b0) begin
+                DUT.ex_branch   !== 1'b0 ||
+                DUT.ex_jump     !== 1'b0) begin
 
-                $display("FAIL: ID/EX bubble was not inserted");
+                $display("FAIL: ID/EX bubble not inserted");
                 errors = errors + 1;
             end
             else begin
-                $display("PASS: ID/EX bubble inserted correctly");
+                $display("PASS: ID/EX bubble inserted");
             end
         end
     end
 
-    // Verify PC and IF/ID are held across the stall edge
-    always @(negedge clk) begin
-        if (!reset && stall_was_seen) begin
-            if (DUT.if_id_pc !== held_pc ||
-                DUT.if_id_instruction !== held_instruction) begin
-                $display("FAIL: IF/ID did not hold its instruction");
-                errors = errors + 1;
-            end
-            else begin
-                $display("PASS: IF/ID held its instruction");
-            end
-
-            stall_was_seen = 1'b0;
-        end
-    end
-
-    // Timeout protection
+    // -----------------------------------------------------
+    // Timeout protection.
+    // Prevents the simulation from waiting forever.
+    // -----------------------------------------------------
     initial begin
         #500;
-        $display("TIMEOUT: Test did not complete.");
+        $display("TIMEOUT: Branch test did not complete.");
         $display("Register writes observed: %0d", test_count);
+        $display("Flushes observed: %0d", flush_count);
         $finish;
     end
 
