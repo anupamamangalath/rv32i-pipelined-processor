@@ -32,3 +32,6 @@ __pycache__/
 # Editor
 .vscode/
 .idea/
+
+# Verilator generated simulation build files
+obj_dir/
