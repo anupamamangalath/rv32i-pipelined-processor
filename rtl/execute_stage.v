@@ -53,13 +53,15 @@ module execute_stage (
             (funct3 == 3'b001 && !zero)
         );
 
-    //JAL is happening
+    // A JAL instruction redirects the PC.
     assign jump_taken = jump;
 
-    // Branch target address calculation
+    // Calculate the jump target.
+    // For JAL: target = current PC + sign-extended immediate.
     assign branch_target = pc + immediate;
 
-    //PC + 4
+    // Calculate the return address.
+    // This value is eventually written into rd.
     assign pc_plus4 = pc + 32'd4;
 
 endmodule
