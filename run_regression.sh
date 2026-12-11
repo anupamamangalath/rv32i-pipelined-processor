@@ -1,9 +1,10 @@
+
 #!/bin/bash
 
 # Stop if a command fails.
 set -euo pipefail
 
-# Find the project root (the directory containing this script).
+# Find the project root.
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
@@ -37,13 +38,13 @@ run_test() {
     # Remove generated files from the previous build.
     rm -rf obj_dir
 
-    # Compile the RTL and the selected testbench.
+    # Compile the RTL and selected testbench.
     verilator --binary --timing -Wall -Wno-fatal \
         --top-module "$top_module" \
         $(find rtl -name '*.v' -print) \
         "$testbench_file"
 
-    # Run the simulation and save its output.
+    # Run simulation and save its output.
     local log_file="/tmp/${top_module}.log"
     ./obj_dir/"V${top_module}" | tee "$log_file"
 
@@ -56,7 +57,10 @@ run_test() {
     echo "PASS: $test_name"
 }
 
-# Run all three integration tests.
+# =====================================================
+# INTEGRATION REGRESSION TESTS
+# =====================================================
+
 run_test "Load-use hazard" \
     "tb_load_use_stall" \
     "tb/programs/load_use.hex" \
@@ -72,7 +76,17 @@ run_test "JAL flush" \
     "tb/programs/jal.hex" \
     "tb/integration/tb_jal_flush.v"
 
+run_test "SW/LW integration" \
+    "tb_store_load" \
+    "tb/programs/store_load.hex" \
+    "tb/integration/tb_store_load.v"
+
+run_test "Load-to-store dependency" \
+    "tb_load_store_dependency" \
+    "tb/programs/load_store_dependency.hex" \
+    "tb/integration/tb_load_store_dependency.v"
+
 echo ""
 echo "========================================"
-echo "ALL INTEGRATION REGRESSION TESTS PASSED"
+echo "ALL 5 INTEGRATION REGRESSION TESTS PASSED"
 echo "========================================"
