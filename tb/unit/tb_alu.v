@@ -11,7 +11,9 @@ module tb_alu;
     wire        zero;
 
     integer errors;
+    integer test_count;
 
+    // Instantiate the ALU.
     alu dut (
         .a(a),
         .b(b),
@@ -20,11 +22,18 @@ module tb_alu;
         .zero(zero)
     );
 
+    // -------------------------------------------------
+    // Task: Check ALU result and zero flag.
+    // -------------------------------------------------
     task check_result;
         input [31:0] expected;
-        input [8*30:1] test_name;
+        input [8*40-1:0] test_name;
+
         begin
             #10;
+            test_count = test_count + 1;
+
+            // Check the ALU result.
             if (result !== expected) begin
                 $display("FAIL: %0s | Expected=%h, Got=%h",
                          test_name, expected, result);
@@ -34,72 +43,196 @@ module tb_alu;
                 $display("PASS: %0s | Result=%h",
                          test_name, result);
             end
+
+            // Check the zero flag for every test.
+            if (zero !== (expected == 32'b0)) begin
+                $display("FAIL: %0s | Incorrect zero flag. Got=%b",
+                         test_name, zero);
+                errors = errors + 1;
+            end
         end
     endtask
 
     initial begin
+
         $dumpfile("alu.vcd");
         $dumpvars(0, tb_alu);
 
         errors = 0;
-        a = 0;
-        b = 0;
-        alu_control = 0;
+        test_count = 0;
 
-        // ADD: 7 + 3 = 10
-        a = 7; b = 3; alu_control = 4'b0000;
-        check_result(10, "ADD");
+        a = 32'b0;
+        b = 32'b0;
+        alu_control = 4'b0000;
 
-        // SUB: 7 - 3 = 4
-        a = 7; b = 3; alu_control = 4'b0001;
-        check_result(4, "SUB");
+        // =============================================
+        // ADD TESTS
+        // =============================================
 
-        // AND: 7 & 3 = 3
-        a = 7; b = 3; alu_control = 4'b0010;
-        check_result(3, "AND");
+        a = 32'd7;
+        b = 32'd3;
+        alu_control = 4'b0000;
+        check_result(32'd10, "ADD: Normal addition");
 
-        // OR: 7 | 3 = 7
-        a = 7; b = 3; alu_control = 4'b0011;
-        check_result(7, "OR");
+        // Maximum unsigned value + 1 wraps to zero.
+        a = 32'hFFFFFFFF;
+        b = 32'h00000001;
+        alu_control = 4'b0000;
+        check_result(32'h00000000, "ADD: Unsigned wraparound");
 
-        // XOR: 7 ^ 3 = 4
-        a = 7; b = 3; alu_control = 4'b0100;
-        check_result(4, "XOR");
+        // Signed overflow: 2147483647 + 1.
+        a = 32'h7FFFFFFF;
+        b = 32'h00000001;
+        alu_control = 4'b0000;
+        check_result(32'h80000000, "ADD: Signed overflow");
 
-        // SLT: 3 < 7 = 1
-        a = 3; b = 7; alu_control = 4'b0101;
-        check_result(1, "SLT positive");
+        a = 32'd0;
+        b = 32'd0;
+        alu_control = 4'b0000;
+        check_result(32'd0, "ADD: Zero operands");
 
-        // SLT: -2 < 1 = 1
-        a = -2; b = 1; alu_control = 4'b0101;
-        check_result(1, "SLT negative");
+        // =============================================
+        // SUB TESTS
+        // =============================================
 
-        // SLT: 5 < 3 = 0
-        a = 5; b = 3; alu_control = 4'b0101;
-        check_result(0, "SLT false");
+        a = 32'd7;
+        b = 32'd3;
+        alu_control = 4'b0001;
+        check_result(32'd4, "SUB: Positive result");
 
-        // Zero flag: 5 - 5 = 0
-        a = 5; b = 5; alu_control = 4'b0001;
-        check_result(0, "SUB zero");
-        if (zero !== 1'b1) begin
-            $display("FAIL: Zero flag should be 1");
-            errors = errors + 1;
+        a = 32'd3;
+        b = 32'd7;
+        alu_control = 4'b0001;
+        check_result(32'hFFFFFFFC, "SUB: Negative result");
+
+        a = 32'd5;
+        b = 32'd5;
+        alu_control = 4'b0001;
+        check_result(32'd0, "SUB: Equal operands");
+
+        a = 32'd0;
+        b = 32'd1;
+        alu_control = 4'b0001;
+        check_result(32'hFFFFFFFF, "SUB: Zero minus one");
+
+        // =============================================
+        // AND TESTS
+        // =============================================
+
+        a = 32'h00000007;
+        b = 32'h00000003;
+        alu_control = 4'b0010;
+        check_result(32'h00000003, "AND: Basic operation");
+
+        a = 32'hFFFFFFFF;
+        b = 32'h00000000;
+        alu_control = 4'b0010;
+        check_result(32'h00000000, "AND: Zero operand");
+
+        a = 32'hFFFFFFFF;
+        b = 32'hFFFFFFFF;
+        alu_control = 4'b0010;
+        check_result(32'hFFFFFFFF, "AND: All ones");
+
+        // =============================================
+        // OR TESTS
+        // =============================================
+
+        a = 32'h00000007;
+        b = 32'h00000003;
+        alu_control = 4'b0011;
+        check_result(32'h00000007, "OR: Basic operation");
+
+        a = 32'h00000000;
+        b = 32'h12345678;
+        alu_control = 4'b0011;
+        check_result(32'h12345678, "OR: Zero operand");
+
+        a = 32'hAAAAAAAA;
+        b = 32'h55555555;
+        alu_control = 4'b0011;
+        check_result(32'hFFFFFFFF, "OR: Complementary bits");
+
+        // =============================================
+        // XOR TESTS
+        // =============================================
+
+        a = 32'h00000007;
+        b = 32'h00000003;
+        alu_control = 4'b0100;
+        check_result(32'h00000004, "XOR: Basic operation");
+
+        a = 32'hAAAAAAAA;
+        b = 32'hAAAAAAAA;
+        alu_control = 4'b0100;
+        check_result(32'h00000000, "XOR: Identical operands");
+
+        a = 32'hAAAAAAAA;
+        b = 32'h55555555;
+        alu_control = 4'b0100;
+        check_result(32'hFFFFFFFF, "XOR: Complementary bits");
+
+        // =============================================
+        // SLT TESTS (SIGNED COMPARISON)
+        // =============================================
+
+        // Positive number comparison: 3 < 7.
+        a = 32'd3;
+        b = 32'd7;
+        alu_control = 4'b0101;
+        check_result(32'd1, "SLT: Positive true");
+
+        // Negative number comparison: -2 < 1.
+        a = 32'hFFFFFFFE;
+        b = 32'd1;
+        alu_control = 4'b0101;
+        check_result(32'd1, "SLT: Negative vs positive");
+
+        // Negative number comparison: -1 < -2 is false.
+        a = 32'hFFFFFFFF;
+        b = 32'hFFFFFFFE;
+        alu_control = 4'b0101;
+        check_result(32'd0, "SLT: Negative comparison");
+
+        // Maximum positive < minimum negative is false.
+        a = 32'h7FFFFFFF;
+        b = 32'h80000000;
+        alu_control = 4'b0101;
+        check_result(32'd0, "SLT: Positive vs minimum negative");
+
+        // Equal operands.
+        a = 32'd10;
+        b = 32'd10;
+        alu_control = 4'b0101;
+        check_result(32'd0, "SLT: Equal operands");
+
+        // =============================================
+        // INVALID ALU CONTROL
+        // =============================================
+
+        a = 32'd10;
+        b = 32'd5;
+        alu_control = 4'b1111;
+        check_result(32'd0, "Invalid ALU control");
+
+        // =============================================
+        // FINAL REPORT
+        // =============================================
+
+        $display("\n======================================");
+        $display("ALU TEST SUMMARY");
+        $display("Total tests : %0d", test_count);
+        $display("Total errors: %0d", errors);
+        $display("======================================");
+
+        if (errors == 0) begin
+            $display("ALL ALU TESTS PASSED!");
+            $finish;
+        end
+        else begin
+            $fatal(1, "ALU TESTS FAILED!");
         end
 
-        // Zero flag: 7 + 3 = 10
-        a = 7; b = 3; alu_control = 4'b0000;
-        check_result(10, "ADD nonzero");
-        if (zero !== 1'b0) begin
-            $display("FAIL: Zero flag should be 0");
-            errors = errors + 1;
-        end
-
-        if (errors == 0)
-            $display("\nALL ALU TESTS PASSED!");
-        else
-            $display("\nALU TESTS FAILED: %0d errors", errors);
-
-        $finish;
     end
 
 endmodule
